@@ -220,6 +220,11 @@ Stated plainly so nobody mistakes them for features.
   longer finds what the old one did. An SDK that masks the id itself sends nothing to find it by.
 - **A judge reads at most 24,000 characters of a conversation.** A longer one cannot pass as a whole;
   use `scope: each_turn`.
+- **A judge's "not supported" needs the text of what was looked up.** Where the trace has only the ids of the
+  documents, or a text was too long, it is INCONCLUSIVE, also when the answer was really invented. More than
+  200 documents of one search, or 200 changes in the system, are cut without a note
+  ([ADR-0074](adr/0074-what-the-judge-was-not-shown.md)). How well a real model judges with the documents in
+  front of it was not measured.
 - **No multi-judge aggregation** (optional in the spec).
 - **Judge grades the final outcome generously.** In a real LLM simulation the demo agent repeated
   an unhelpful reply three times before refunding; `task_completion` still scored 5/5. Use

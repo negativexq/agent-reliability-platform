@@ -272,6 +272,11 @@ export function JudgesPage() {
   );
 }
 
+/** The prompt a new judge gets. */
+function useCurrentPrompt(): string | undefined {
+  return useQuery({ queryKey: ["criteria"], queryFn: () => api("/judges/criteria") }).data?.prompt_version;
+}
+
 function CalibrationBadge({ run }: { run: any }) {
   if (!run) return <Badge tone="warn">uncalibrated</Badge>;
   const m = run.metrics ?? {};
@@ -294,6 +299,7 @@ function JudgeDialog({ initial, onClose, locked }: { initial: any; onClose: () =
   const [slugTouched, setSlugTouched] = useState(!!locked);
   const set = (patch: any) => setD((x: any) => ({ ...x, ...patch }));
   const providers = useQuery({ queryKey: ["providers"], queryFn: () => api("/model-providers") });
+  const current = useCurrentPrompt();
   const items: any[] = (providers.data as any)?.items ?? [];
   const provider = items.find((p) => p.slug === d.provider);
   useEffect(() => { if (!d.provider && items[0]) set({ provider: items[0].slug }); }, [items.length]);
@@ -340,9 +346,15 @@ function JudgeDialog({ initial, onClose, locked }: { initial: any; onClose: () =
             <Field label="Rubric version"><Input className="mono" value={d.rubric_version} onChange={(e) => set({ rubric_version: e.target.value })} /></Field>
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <Check checked={d.include_tool_calls} onChange={(include_tool_calls) => set({ include_tool_calls })}>Show the judge the tool calls</Check>
+            <Check checked={d.include_tool_calls} onChange={(include_tool_calls) => set({ include_tool_calls })}>Show the judge the tool calls and what the agent looked up</Check>
             <Check checked={d.include_state_changes} onChange={(include_state_changes) => set({ include_state_changes })}>Show the judge what changed in the system</Check>
           </div>
+          {current && initial.prompt_version && initial.prompt_version !== current && (
+            <div>
+              <Check checked={d.prompt_version === current} onChange={(on) => set({ prompt_version: on ? current : initial.prompt_version })}>Move to the current prompt, {current}</Check>
+              <p className="mt-1 text-[12px] text-muted">This judge uses {initial.prompt_version}. The current prompt also shows the documents the agent looked up, and long tool results whole.</p>
+            </div>
+          )}
           <details className="rounded-lg border border-line">
             <summary className="cursor-pointer px-3 py-2 text-[12.5px] text-muted select-none hover:text-fg">Model settings</summary>
             <div className="grid gap-3 border-t border-line p-3 sm:grid-cols-2">
@@ -380,6 +392,7 @@ function JudgeDialog({ initial, onClose, locked }: { initial: any; onClose: () =
 }
 
 export function JudgeDetail() {
+  const current = useCurrentPrompt();
   const { id } = useParams();
   const q = useQuery({ queryKey: ["judge", id], queryFn: () => api(`/judges/${id}`) });
   const qc = useQueryClient();
@@ -413,7 +426,7 @@ export function JudgeDetail() {
                   ["Provider / model", <span><span className="mono">{v.definition.provider}</span>{v.definition.model ? <span className="mono"> · {v.definition.model}</span> : <span className="text-muted"> · the provider's default model</span>}</span>],
                   ["Prompt / rubric", <span>
                     <span className="mono">{v.definition.prompt_version} / rubric {v.definition.rubric_version}</span>
-                    {v.definition.prompt_version !== "judge-v3" && <span className="block text-xs text-muted">An older prompt: a conversation that imitates the platform's evidence cannot pass here. New version with judge-v3 tells them apart; calibrate it again.</span>}
+                    {current && v.definition.prompt_version !== current && <span className="block text-xs text-muted">An older prompt: it does not show the judge the documents the agent looked up, and cuts long tool results. Where that matters, a failed check of support has no verdict. Move with New version, then calibrate it again.</span>}
                   </span>],
                   ["Scale", `${v.definition.score_scale.min}–${v.definition.score_scale.max}, pass ≥ ${v.definition.pass_threshold}`],
                   ["Temperature", v.definition.temperature],
@@ -580,6 +593,7 @@ export function CalibrationSetDetail() {
                   return (
                     <span className="text-xs text-muted">
                       <span className="whitespace-nowrap">{i.tool_calls.length} tools · {i.state_changes.length} changes</span>
+                      {i.looked_up.length > 0 && <span className="block whitespace-nowrap">{i.looked_up.length} {i.looked_up.length === 1 ? "search" : "searches"}</span>}
                       {(i.observed_state || i.request_context) && (
                         <span className="block whitespace-nowrap text-faint" title="not shown to a judge on the prompt judge-v1">
                           {[i.observed_state && "state", i.request_context && "context"].filter(Boolean).join(" · ")} 
@@ -624,7 +638,7 @@ function ImportDialog({ setId, onClose }: { setId: string; onClose: () => void }
   const imp = useMutation({ meta: { success: "Items imported" },  mutationFn: () => post(`/calibration-sets/${setId}/import`, { format, content }), onSuccess: () => qc.invalidateQueries({ queryKey: ["cal-set", setId] }) });
   return (
     <Dialog open onClose={onClose} title="Import human labels" wide>
-      <p className="mb-2 text-xs text-muted">Each item: <span className="mono">id</span>, <span className="mono">turns</span> (or <span className="mono">conversation</span> with USER:/AGENT: lines), optional <span className="mono">tool_calls</span>, <span className="mono">state_changes</span> (a list of <span className="mono">{"{"}path, before, after{"}"}</span>), <span className="mono">reference</span>, and <span className="mono">human_verdict</span> pass|fail, <span className="mono">human_score</span>, <span className="mono">labeled_by</span>. Existing IDs are skipped; invalid rows reject the whole import.</p>
+      <p className="mb-2 text-xs text-muted">Each item: <span className="mono">id</span>, <span className="mono">turns</span> (or <span className="mono">conversation</span> with USER:/AGENT: lines), optional <span className="mono">tool_calls</span>, <span className="mono">looked_up</span> (a list of <span className="mono">{"{"}name, query, documents: [{"{"}id, content{"}"}]{"}"}</span>), <span className="mono">state_changes</span> (a list of <span className="mono">{"{"}path, before, after{"}"}</span>), <span className="mono">reference</span>, and <span className="mono">human_verdict</span> pass|fail, <span className="mono">human_score</span>, <span className="mono">labeled_by</span>. Existing IDs are skipped; invalid rows reject the whole import.</p>
       <div className="mb-2 flex items-center gap-2">
         <Select value={format} onChange={(e) => setFormat(e.target.value)} className="w-28"><option>jsonl</option><option>json</option><option>csv</option></Select>
         <FileInput accept=".jsonl,.json,.csv" file={picked} onFile={async (f) => { setPicked(f); if (f) { setContent(await f.text()); setFormat(f.name.split(".").pop() ?? "jsonl"); } }} />

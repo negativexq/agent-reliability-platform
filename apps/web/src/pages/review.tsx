@@ -93,7 +93,7 @@ export function ReviewTask() {
                 <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2">
                   <Panel title="Tool calls (agent-reported)">
                     {m.tool_calls.length === 0 ? <div className="text-xs text-faint">None reported</div> : (
-                      <ul className="space-y-1 text-xs">{m.tool_calls.map((c: any, i: number) => <li key={i} className="min-w-0"><span className="mono">{c.tool}</span> <Status value={c.status} /> <ToolArgs call={c} /></li>)}</ul>
+                      <ul className="space-y-1 text-xs">{m.tool_calls.map((c: any, i: number) => <li key={i} className="min-w-0"><span className="mono">{c.tool}</span> <Status value={c.status} /> <ToolArgs call={c} />{c.result != null && <Found text={c.result} />}</li>)}</ul>
                     )}
                   </Panel>
                   <Panel title="State changes (platform-observed)">
@@ -102,6 +102,11 @@ export function ReviewTask() {
                     )}
                   </Panel>
                 </div>
+                {m.looked_up.length > 0 && (
+                  <Panel title="What the agent looked up (agent-reported)">
+                    <ul className="space-y-3 text-xs">{m.looked_up.map((s: any, i: number) => <Search key={i} s={s} />)}</ul>
+                  </Panel>
+                )}
                 {(m.request_context || m.observed_state) && (
                   <Panel title="What the system held (platform-observed)">
                     <div className="space-y-3">
@@ -176,6 +181,37 @@ export function ReviewTask() {
 
 /** A call's arguments, or what the agent's telemetry said instead: an agent that keeps values out
  * of its spans (ACSP) leaves `{}`, which is not "called with no arguments". */
+/** What a tool or a search gave the agent: the evidence a judge is shown too. Long texts open on a click. */
+function Found({ text }: { text: unknown }) {
+  const said = typeof text === "string" ? text : JSON.stringify(text);
+  if (said.length <= 300) return <div className="break-words whitespace-pre-wrap text-muted">{said}</div>;
+  return (
+    <details>
+      <summary className="cursor-pointer break-words text-muted hover:text-fg">{said.slice(0, 200)}… <span className="text-faint">{said.length.toLocaleString("en-US")} characters</span></summary>
+      <div className="mt-1 max-h-80 overflow-auto break-words whitespace-pre-wrap">{said}</div>
+    </details>
+  );
+}
+
+function Search({ s }: { s: any }) {
+  return (
+    <li className="min-w-0">
+      <div><span className="mono">{s.name}</span>{s.query != null && <span className="text-muted"> searched for “{String(s.query)}”</span>}</div>
+      {s.documents == null ? <div className="italic text-faint">The trace does not say what it found.</div>
+        : s.documents.length === 0 ? <div className="text-muted">{s.failed ? "The search failed." : "Nothing found."}</div>
+        : (
+          <ul className="mt-1 space-y-1.5 border-l border-line pl-2.5">{s.documents.map((d: any, i: number) => (
+            <li key={i} className="min-w-0">
+              {d.id != null && <span className="mono text-faint">{String(d.id)} </span>}
+              {d.metadata != null && <span className="mono break-words text-faint">{typeof d.metadata === "string" ? d.metadata : JSON.stringify(d.metadata)}</span>}
+              {"content" in d ? <Found text={d.content} /> : <div className="italic text-faint">The trace names it and does not say what is in it.</div>}
+            </li>
+          ))}</ul>
+        )}
+    </li>
+  );
+}
+
 function ToolArgs({ call }: { call: any }) {
   if (call.arguments_recorded === false) {
     const parts = [

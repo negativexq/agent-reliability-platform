@@ -34,9 +34,10 @@ class JudgeDefinition(BaseModel):
     model: str | None = Field(default=None, description="defaults to the provider's default model")
     # judge-v2 also shows the judge the tool results the trace reports and the system state the
     # platform observed after the run. judge-v3 shows the same with everything the agent, the user
-    # and the tools wrote as JSON, so none of it can pass for the platform's words. A judge keeps the
-    # prompt its calibrations measured until it is saved with another.
-    prompt_version: Literal["judge-v1", "judge-v2", "judge-v3"] = "judge-v3"
+    # and the tools wrote as JSON, so none of it can pass for the platform's words. judge-v4 also shows
+    # what the agent looked up, and cuts nothing at 500 characters. A judge keeps the prompt its
+    # calibrations measured until it is saved with another.
+    prompt_version: Literal["judge-v1", "judge-v2", "judge-v3", "judge-v4"] = "judge-v4"
     rubric_version: str = Field(default="1", max_length=32)
     guidelines: str = Field(
         default="", max_length=8000, description="house rubric applied to every criterion"

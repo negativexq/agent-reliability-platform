@@ -257,5 +257,6 @@ Sessions/SSO, retention, load tests, backup/restore, on-prem guide.
 - [ ] To be decided: the warning "any good answer counts as done work" names all tools, and a model took it for a question about its own work ([report](../research/policy-author.md#the-warning-in-b-was-not-tested))
 - [ ] A ready-made check that the agent says it is an AI
 - [ ] One file for an auditor: which version ran when, what it was allowed, who approved it and what happened
-- [ ] The judge does not see what a retriever returned: only tool calls are in its evidence. Then retrieval and answer measured apart on public data with human labels
+- [x] The judge sees what a retriever returned, and what it was not shown is said ([ADR-0074](../adr/0074-what-the-judge-was-not-shown.md))
+- [ ] Retrieval and answer measured apart, on public data with human labels
 - [ ] A public benchmark adapter for τ²-bench. Needs a real model for the agent and the user simulator

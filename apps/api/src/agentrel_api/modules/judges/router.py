@@ -283,6 +283,7 @@ def get_set(set_id: UUID, p: Principal = Depends(reader), db: Session = Depends(
                 "external_id": i.external_id,
                 "turns": i.turns,
                 "tool_calls": i.tool_calls,
+                "looked_up": i.looked_up or [],
                 "state_changes": i.state_changes,
                 "observed_state": i.observed_state,
                 "request_context": i.request_context,

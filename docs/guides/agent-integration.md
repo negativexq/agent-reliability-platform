@@ -228,12 +228,30 @@ Tool spans should set `tool.name`, `tool.status` (`attempted|blocked|completed|f
 `tool.arguments`, optionally `tool.result` and `tool.reason`. An agent that keeps values out of
 its telemetry may name the fields instead, as string arrays: `tool.argument_keys` (the arguments
 the call took) and `tool.result_fields` (the fields it returned). The platform then shows the call
-as "values not exported" with those names, tells a `judge-v2` judge the same, and reports a check
+as "values not exported" with those names, tells the judge the same, and reports a check
 on an argument it cannot see (`tool_not_called.where`, `tool_called.args`) as inconclusive, never
 as passed. Without `tool.arguments` the arguments are unknown, not empty. Attribute keys matching
 authorization/password/secret/api_key/token/card_number/iban are redacted before storage;
 strings over 16 KiB are truncated. Agent-reported spans are marked as self-reported; the
 platform's own spans (`agentrel.source = platform`) are the observer's record.
+
+### Record what a search found
+
+An LLM judge can only say that an answer is supported if it sees what supports it. For a retriever or a
+search of the agent's memory (`retrieval`, `memory`) record the text, not only which documents it was:
+
+```json
+{"name": "handbook", "kind": "retrieval", "status": "ok",
+ "attributes": {"gen_ai.retrieval.query.text": "parental leave",
+                "gen_ai.retrieval.documents": "[{\"id\": \"HR-7\", \"content\": \"New parents may take 18 weeks.\"}]"}}
+```
+
+- An empty list says that nothing was found. Leaving the attribute out says that it is not known.
+- For memory the attribute is `gen_ai.memory.records`. The instrumentations of OpenInference (LangChain,
+  LlamaIndex and others) write `retrieval.documents.N.document.content` by themselves, unless outputs are hidden.
+- Without the text a judge's "not supported" is INCONCLUSIVE
+  ([why](judges-and-calibration.md#what-the-judge-was-not-shown)). Personal data in it is
+  [masked](personal-data.md) like the rest.
 
 ### Show what the model was sent
 
